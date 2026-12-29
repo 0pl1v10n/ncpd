@@ -15,6 +15,7 @@ typedef struct
   GPtrArray *groups;        /* enabled optional group ids */
   GPtrArray *enabled_mods;  /* explicitly enabled mod keys */
   GPtrArray *disabled_mods; /* explicitly disabled mod keys */
+  GPtrArray *load_order;    /* mod keys, highest priority first */
 } CnSelection;
 
 gchar *cn_selection_default_path (void);
@@ -45,3 +46,20 @@ void cn_selection_set_group (CnSelection *selection,
 void cn_selection_set_mod (CnSelection *selection,
                            const gchar *key,
                            gboolean enabled);
+
+/* Copy custom:<...> entries from @source into @target. Playstyle/profile
+ * switches replace the pack selection wholesale; this preserves the user's
+ * explicit choices for non-pack library mods. Disabled state wins if a
+ * hand-edited file contains a key in both lists. */
+void cn_selection_preserve_custom_mods (CnSelection *target,
+                                        CnSelection *source);
+
+/* Replace the persisted load order (highest priority mod key first). */
+void cn_selection_set_load_order (CnSelection *selection, GPtrArray *order);
+
+/* Move @key one slot earlier (negative @delta) or later (positive @delta) in
+ * the load order, creating a complete order from @all_keys when needed. */
+void cn_selection_move_in_load_order (CnSelection *selection,
+                                      const gchar *key,
+                                      gint delta,
+                                      GPtrArray *all_keys);

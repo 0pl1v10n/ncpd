@@ -1,5 +1,6 @@
 #include "cn-nexus.h"
 
+#include "cn-legacy.h"
 #include "cn-settings.h"
 #include "config.h"
 
@@ -77,12 +78,11 @@ config_path (const gchar *name)
 static gchar *
 legacy_config_path (const gchar *name)
 {
-  return g_build_filename (g_get_user_config_dir (), "cyber-nexus", name, NULL);
+  return cn_legacy_config_path (name);
 }
 
-/* Read a per-user state file written by NCPD, falling back to the file from
- * the pre-rename Cyber Nexus config directory once. Writers always use the
- * new location. */
+/* Read a per-user state file written by NCPD, falling back once to the
+ * pre-rename config directory. Writers always use the new location. */
 static gboolean
 read_config_file (const gchar *name, gchar **contents)
 {
@@ -325,7 +325,7 @@ static const SecretSchema cn_secret_schema = {
 };
 
 static const SecretSchema cn_secret_legacy_schema = {
-  .name = "io.github._0pl1v10n.CyberNexus.Token",
+  .name = CN_LEGACY_TOKEN_SECRET_SCHEMA,
   .flags = SECRET_SCHEMA_NONE,
   .attributes = {
     { "account", SECRET_SCHEMA_ATTRIBUTE_STRING },

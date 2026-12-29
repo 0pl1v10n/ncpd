@@ -1,9 +1,15 @@
+#define _DEFAULT_SOURCE
+
 #include "cn-util.h"
 
+#include "cn-legacy.h"
+
+#include <errno.h>
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <sys/stat.h>
 #include <string.h>
+#include <unistd.h>
 
 const gchar *
 cn_env_override (const gchar *suffix)
@@ -18,7 +24,7 @@ cn_env_override (const gchar *suffix)
   if (value != NULL && *value != '\0')
     return value;
 
-  gchar *legacy = g_strconcat ("CYBER_NEXUS_", suffix, NULL);
+  gchar *legacy = cn_legacy_env_name (suffix);
   value = g_getenv (legacy);
   g_free (legacy);
 
@@ -209,4 +215,230 @@ cn_sha256_dir (const char *path)
   g_ptr_array_free (files, TRUE);
 
   return result;
+}
+
+gchar *
+cn_data_dir (void)
+{
+  const gchar *override = cn_env_override ("DATA_DIR");
+
+  if (override != NULL && *override != '\0')
+    return g_strdup (override);
+
+  return g_build_filename (g_get_user_data_dir (), "ncpd", NULL);
+}
+
+gchar *
+cn_data_subdir (const gchar *subdir)
+{
+  gchar *root = cn_data_dir ();
+
+  if (subdir == NULL || *subdir == '\0')
+    return root;
+
+  gchar *path = g_build_filename (root, subdir, NULL);
+  g_free (root);
+  return path;
+}
+
+gboolean
+cn_write_file_atomic (const gchar *path,
+                      const gchar *data,
+                      gsize length,
+                      GError **error)
+{
+  if (path == NULL || data == NULL)
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                           "Path and data are required");
+      return FALSE;
+    }
+
+  gchar *directory = g_path_get_dirname (path);
+
+  if (g_mkdir_with_parents (directory, 0755) != 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                   "Cannot create '%s'", directory);
+      g_free (directory);
+      return FALSE;
+    }
+
+  gchar *template = g_build_filename (directory, ".ncpd-tmp-XXXXXX", NULL);
+  int fd = g_mkstemp (template);
+
+  if (fd < 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                   "Cannot create a temporary file in '%s'", directory);
+      g_free (template);
+      g_free (directory);
+      return FALSE;
+    }
+
+  gboolean ok = TRUE;
+  gsize written = 0;
+
+  while (written < length)
+    {
+      gssize rc = write (fd, data + written, length - written);
+
+      if (rc < 0)
+        {
+          if (errno == EINTR)
+            continue;
+
+          g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                       "Cannot write '%s'", path);
+          ok = FALSE;
+          break;
+        }
+
+      written += (gsize) rc;
+    }
+
+  if (ok && fsync (fd) != 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                   "Cannot sync '%s'", path);
+      ok = FALSE;
+    }
+
+  if (close (fd) != 0 && ok)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                   "Cannot close '%s'", path);
+      ok = FALSE;
+    }
+
+  if (ok && g_rename (template, path) != 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                   "Cannot replace '%s'", path);
+      ok = FALSE;
+    }
+
+  if (!ok)
+    g_unlink (template);
+
+  g_free (template);
+  g_free (directory);
+  return ok;
+}
+
+static gboolean
+copy_tree_internal (const gchar *source,
+                    const gchar *dest,
+                    GError **error)
+{
+  GStatBuf st;
+
+  if (g_lstat (source, &st) != 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                   "Cannot stat '%s'", source);
+      return FALSE;
+    }
+
+  if (S_ISLNK (st.st_mode))
+    {
+      gchar *target = g_file_read_link (source, error);
+
+      if (target == NULL)
+        return FALSE;
+
+      gchar *parent = g_path_get_dirname (dest);
+      gboolean ok = g_mkdir_with_parents (parent, 0755) == 0;
+
+      if (!ok)
+        g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                     "Cannot create '%s'", parent);
+
+      g_free (parent);
+
+      if (ok && symlink (target, dest) != 0)
+        {
+          g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                       "Cannot create symlink '%s'", dest);
+          ok = FALSE;
+        }
+
+      g_free (target);
+      return ok;
+    }
+
+  if (S_ISDIR (st.st_mode))
+    {
+      if (g_mkdir_with_parents (dest, 0755) != 0)
+        {
+          g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                       "Cannot create directory '%s'", dest);
+          return FALSE;
+        }
+
+      GDir *dir = g_dir_open (source, 0, error);
+
+      if (dir == NULL)
+        return FALSE;
+
+      gboolean ok = TRUE;
+      const gchar *name;
+
+      while (ok && (name = g_dir_read_name (dir)) != NULL)
+        {
+          gchar *child_source = g_build_filename (source, name, NULL);
+          gchar *child_dest = g_build_filename (dest, name, NULL);
+
+          ok = copy_tree_internal (child_source, child_dest, error);
+          g_free (child_source);
+          g_free (child_dest);
+        }
+
+      g_dir_close (dir);
+      return ok;
+    }
+
+  if (!S_ISREG (st.st_mode))
+    return TRUE;
+
+  gchar *parent = g_path_get_dirname (dest);
+
+  if (g_mkdir_with_parents (parent, 0755) != 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                   "Cannot create directory '%s'", parent);
+      g_free (parent);
+      return FALSE;
+    }
+
+  g_free (parent);
+
+  gchar *contents = NULL;
+  gsize length = 0;
+
+  if (!g_file_get_contents (source, &contents, &length, error))
+    return FALSE;
+
+  gboolean ok = g_file_set_contents (dest, contents, (gssize) length, error);
+  g_free (contents);
+
+  if (ok)
+    g_chmod (dest, st.st_mode & 0777);
+
+  return ok;
+}
+
+gboolean
+cn_copy_tree (const gchar *source,
+              const gchar *dest,
+              GError **error)
+{
+  if (source == NULL || dest == NULL || *source == '\0' || *dest == '\0')
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                           "Source and destination are required");
+      return FALSE;
+    }
+
+  return copy_tree_internal (source, dest, error);
 }

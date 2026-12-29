@@ -35,6 +35,18 @@ GPtrArray *cn_mods_scan_lenient (const gchar *mods_dir,
 
 void cn_mods_free (GPtrArray *mods);
 
+/* Stable selection key for a library mod that is not part of the curated
+ * pack. The key is derived from the discovery source and folder name (never
+ * the absolute path), so it survives moving the library directory. */
+gchar *cn_mod_custom_key (const CnMod *mod);
+gboolean cn_mod_is_custom_key (const gchar *key);
+
+/* Custom mods are opt-in library folders: a directory discovered with the
+ * strict NCPD source label. Game-directory loose files and Amethyst folders
+ * are intentionally excluded because NCPD must not deploy/uninstall them. */
+gboolean cn_mod_is_custom_candidate (const CnMod *mod);
+CnMod *cn_mods_find_by_custom_key (GPtrArray *mods, const gchar *key);
+
 /* Resolve NCPD's own mods directory (never the game dir). */
 gchar *cn_mods_default_dir (const gchar *steam_library, const gchar *game_path);
 
@@ -47,3 +59,19 @@ GPtrArray *cn_mods_scan_sources (const gchar *mods_dir,
                                  const gchar *game_path,
                                  const gchar *amethyst_dir,
                                  const gchar *personal_prefixes);
+
+/* Like cn_mods_scan_sources(), optionally leaving Amethyst folders out of
+ * the merged result. The GUI uses include_amethyst=FALSE and lists the
+ * Amethyst result separately (read-only) via cn_mods_scan_amethyst(). */
+GPtrArray *cn_mods_scan_sources_ex (const gchar *mods_dir,
+                                    const gchar *steam_library,
+                                    const gchar *game_path,
+                                    const gchar *amethyst_dir,
+                                    const gchar *personal_prefixes,
+                                    gboolean include_amethyst);
+
+/* Scan only Amethyst-managed Cyberpunk mods, referenced in place. This is
+ * game-gated like the main scan and never copies files. */
+GPtrArray *cn_mods_scan_amethyst (const gchar *game_path,
+                                  const gchar *amethyst_dir,
+                                  const gchar *personal_prefixes);

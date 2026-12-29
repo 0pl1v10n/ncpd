@@ -1,5 +1,7 @@
 #pragma once
 
+#include "cn-deploy.h"
+
 #include <glib.h>
 
 #define CN_SETTINGS_DEFAULT_STORE_PAGE_SIZE 24
@@ -22,6 +24,12 @@ typedef struct
   guint store_page_size;  /* mods per Nexus store page */
   gboolean hide_adult;    /* hide adult content in the Nexus store */
   gboolean auto_update_check; /* check GitHub releases on launch */
+  CnDeployMode deploy_mode; /* how files are materialised in the game */
+
+  gchar *launch_args;     /* extra Cyberpunk command-line arguments */
+  gchar *proton_env;      /* KEY=VALUE pairs, ';'-separated */
+  gchar *dll_overrides;   /* WINEDLLOVERRIDES value, e.g. "d3d11=n,b" */
+  gboolean launch_redmod; /* pass --modded when REDmod is installed */
 } CnSettings;
 
 gchar *cn_settings_default_path (void);

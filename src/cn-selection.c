@@ -1,5 +1,7 @@
 #include "cn-selection.h"
 
+#include "cn-legacy.h"
+#include "cn-mods.h"
 #include "cn-util.h"
 
 #include <errno.h>
@@ -73,8 +75,7 @@ cn_selection_default_path (void)
 gchar *
 cn_selection_legacy_path (void)
 {
-  return g_build_filename (g_get_user_config_dir (), "cyber-nexus",
-                           "selection.json", NULL);
+  return cn_legacy_config_path ("selection.json");
 }
 
 CnSelection *
@@ -86,6 +87,7 @@ cn_selection_new (void)
   selection->groups = array_new ();
   selection->enabled_mods = array_new ();
   selection->disabled_mods = array_new ();
+  selection->load_order = array_new ();
 
   return selection;
 }
@@ -100,6 +102,7 @@ cn_selection_free (CnSelection *selection)
   g_ptr_array_unref (selection->groups);
   g_ptr_array_unref (selection->enabled_mods);
   g_ptr_array_unref (selection->disabled_mods);
+  g_ptr_array_unref (selection->load_order);
   g_free (selection);
 }
 
@@ -149,6 +152,89 @@ cn_selection_set_mod (CnSelection *selection, const gchar *key, gboolean enabled
       array_remove (selection->enabled_mods, key);
       array_add (selection->disabled_mods, key);
     }
+}
+
+void
+cn_selection_preserve_custom_mods (CnSelection *target, CnSelection *source)
+{
+  if (target == NULL || source == NULL || target == source)
+    return;
+
+  for (guint i = 0; source->disabled_mods != NULL &&
+       i < source->disabled_mods->len; i++)
+    {
+      const gchar *key = g_ptr_array_index (source->disabled_mods, i);
+
+      if (cn_mod_is_custom_key (key))
+        cn_selection_set_mod (target, key, FALSE);
+    }
+
+  for (guint i = 0; source->enabled_mods != NULL &&
+       i < source->enabled_mods->len; i++)
+    {
+      const gchar *key = g_ptr_array_index (source->enabled_mods, i);
+
+      if (cn_mod_is_custom_key (key) &&
+          !array_contains (target->disabled_mods, key))
+        cn_selection_set_mod (target, key, TRUE);
+    }
+
+  for (guint i = 0; source->load_order != NULL && i < source->load_order->len; i++)
+    {
+      const gchar *key = g_ptr_array_index (source->load_order, i);
+
+      if (cn_mod_is_custom_key (key))
+        array_add (target->load_order, key);
+    }
+}
+
+void
+cn_selection_set_load_order (CnSelection *selection, GPtrArray *order)
+{
+  if (selection == NULL || selection->load_order == NULL)
+    return;
+
+  g_ptr_array_set_size (selection->load_order, 0);
+
+  for (guint i = 0; order != NULL && i < order->len; i++)
+    array_add (selection->load_order, g_ptr_array_index (order, i));
+}
+
+void
+cn_selection_move_in_load_order (CnSelection *selection,
+                                 const gchar *key,
+                                 gint delta,
+                                 GPtrArray *all_keys)
+{
+  if (selection == NULL || selection->load_order == NULL || key == NULL ||
+      delta == 0)
+    return;
+
+  /* Build a complete order first so unlisted mods have stable positions. */
+  for (guint i = 0; all_keys != NULL && i < all_keys->len; i++)
+    array_add (selection->load_order, g_ptr_array_index (all_keys, i));
+
+  guint index = G_MAXUINT;
+
+  for (guint i = 0; i < selection->load_order->len; i++)
+    {
+      if (g_strcmp0 (g_ptr_array_index (selection->load_order, i), key) == 0)
+        {
+          index = i;
+          break;
+        }
+    }
+
+  if (index == G_MAXUINT)
+    return;
+
+  gint target = (gint) index + delta;
+
+  if (target < 0 || target >= (gint) selection->load_order->len)
+    return;
+
+  gpointer moved = g_ptr_array_steal_index (selection->load_order, index);
+  g_ptr_array_insert (selection->load_order, target, moved);
 }
 
 CnSelection *
@@ -264,10 +350,12 @@ cn_selection_load (const gchar *path)
   g_ptr_array_unref (selection->groups);
   g_ptr_array_unref (selection->enabled_mods);
   g_ptr_array_unref (selection->disabled_mods);
+  g_ptr_array_unref (selection->load_order);
 
   selection->groups = parse_array (object, "groups");
   selection->enabled_mods = parse_array (object, "enabled_mods");
   selection->disabled_mods = parse_array (object, "disabled_mods");
+  selection->load_order = parse_array (object, "load_order");
 
   g_object_unref (parser);
 
@@ -310,6 +398,7 @@ cn_selection_save (CnSelection *selection, const gchar *path, GError **error)
   builder_add_string_array (builder, "groups", selection->groups);
   builder_add_string_array (builder, "enabled_mods", selection->enabled_mods);
   builder_add_string_array (builder, "disabled_mods", selection->disabled_mods);
+  builder_add_string_array (builder, "load_order", selection->load_order);
   json_builder_end_object (builder);
 
   JsonNode *root = json_builder_get_root (builder);

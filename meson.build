@@ -1,5 +1,5 @@
 project('ncpd', 'c',
-  version: '0.2.1',
+  version: '0.3.0',
   license: 'GPL-3.0-or-later',
   meson_version: '>=0.60.0',
   default_options: [
@@ -23,6 +23,7 @@ libsoup_dep    = dependency('libsoup-3.0', required: false)
 libarchive_dep = dependency('libarchive', required: false)
 sqlite_dep     = dependency('sqlite3', required: false)
 libsecret_dep  = dependency('libsecret-1', required: false)
+fuse_dep       = dependency('fuse3', required: false)
 
 cc = meson.get_compiler('c')
 
@@ -35,6 +36,7 @@ conf.set('HAVE_LIBSOUP', libsoup_dep.found())
 conf.set('HAVE_LIBARCHIVE', libarchive_dep.found())
 conf.set('HAVE_SQLITE', sqlite_dep.found())
 conf.set('HAVE_LIBSECRET', libsecret_dep.found())
+conf.set('HAVE_FUSE3', fuse_dep.found())
 conf.set('HAVE_EXECINFO', cc.has_header('execinfo.h'))
 configure_file(input: 'config.h.in', output: 'config.h', configuration: conf)
 
@@ -42,7 +44,7 @@ configure_file(input: 'config.h.in', output: 'config.h', configuration: conf)
 add_project_link_arguments('-rdynamic', language: 'c')
 
 deps = [glib_dep, gobject_dep, gio_dep, gtk_dep, json_dep]
-foreach d : [libsoup_dep, libarchive_dep, sqlite_dep, libsecret_dep]
+foreach d : [libsoup_dep, libarchive_dep, sqlite_dep, libsecret_dep, fuse_dep]
   if d.found()
     deps += d
   endif
@@ -65,6 +67,19 @@ core_sources = files(
   'src/cn-selection.c',
   'src/cn-deploy.c',
   'src/cn-install.c',
+  'src/cn-framework.c',
+  'src/cn-filemap.c',
+  'src/cn-fomod.c',
+  'src/cn-wizard.c',
+  'src/cn-profiles.c',
+  'src/cn-backup.c',
+  'src/cn-packops.c',
+  'src/cn-saves.c',
+  'src/cn-launch.c',
+  'src/cn-redmod.c',
+  'src/cn-notes.c',
+  'src/cn-vfs.c',
+  'src/cn-legacy.c',
   'src/cn-log.c',
   'src/cn-overlay.c',
   'src/cn-updates.c',

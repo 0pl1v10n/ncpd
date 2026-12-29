@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           ncpd
-Version:        0.2.1
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Curated Cyberpunk 2077 mod pack manager
 License:        GPL-3.0-or-later
@@ -78,6 +78,18 @@ if [ "$1" -eq 0 ]; then
 fi
 
 %changelog
+* Tue Dec 29 2026 0pl1v10n <0pl1v10n@users.noreply.github.com> - 0.3.0-1
+- Fix saved Nexus API-key sign-in so the Store opens automatically without
+  resaving Settings, and make Sign out clear both OAuth and API-key credentials.
+- Wire Settings controls (immediate page-size/toggles/deployment mode, dirty
+  text fields), add launch tuning to Settings, and route Play through it.
+- Allow opt-in enable/disable and deployment of custom library mods alongside
+  curated pack mods, preserved across playstyles, profiles, and pack updates.
+- Add a read-only Amethyst section that references Amethyst-managed mods in
+  place without copying or deploying them.
+- Centralize frozen pre-rename identifiers in cn-legacy, remove dead controls,
+  and stop offering the experimental VFS mode in the GUI.
+
 * Thu Dec 17 2026 0pl1v10n <0pl1v10n@users.noreply.github.com> - 0.2.1-1
 - Add user-confirmed self-update: download the matching release asset,
   verify it against SHA256SUMS, install with pkexec, and restart NCPD.
@@ -88,7 +100,7 @@ fi
 
 * Thu Dec 17 2026 0pl1v10n <0pl1v10n@users.noreply.github.com> - 0.2.0-1
 - Rename the project, binary, app id, data directory, and repository to NCPD,
-  migrating legacy Cyber Nexus settings, selection, pack, and mod libraries.
+  migrating pre-rename settings, selection, pack, and mod libraries.
 - Overhaul the UI into the NCPD tactical layout with a top status bar, case-file
   sidebar, Package Registry with live deployment status, compatibility report,
   and Precinct Logs.

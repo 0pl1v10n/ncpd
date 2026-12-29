@@ -19,6 +19,11 @@ void cn_steam_game_free (CnSteamGame *game);
  * on PATH. */
 gboolean cn_steam_launch_game (GError **error);
 
+/* Launch through Steam passing @args (may be NULL/empty) after "--".
+ * Extra launch arguments require the steam binary; the steam:// URI
+ * fallback cannot carry them and fails with an explanatory error. */
+gboolean cn_steam_launch_game_args (GPtrArray *args, GError **error);
+
 /* TRUE when a Cyberpunk2077 executable process is running (Proton or native).
  * Scans /proc without blocking. */
 gboolean cn_steam_game_running (void);

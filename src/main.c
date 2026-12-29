@@ -20,6 +20,8 @@
 #include "cn-steam.h"
 #include "cn-updates.h"
 #include "cn-util.h"
+#include "cn-vfs.h"
+#include "cn-wizard.h"
 
 static const gchar *
 personal_prefixes (void)
@@ -434,6 +436,31 @@ selection_for_command (int argc, char **argv, CnPack *pack)
   return selection;
 }
 
+static CnDeployMode
+cli_deploy_mode (int argc, char **argv)
+{
+  const gchar *override = option_value (argc, argv, "--deploy-mode");
+
+  if (override != NULL && *override != '\0')
+    {
+      if (g_ascii_strcasecmp (override, "hardlink") != 0 &&
+          g_ascii_strcasecmp (override, "symlink") != 0 &&
+          g_ascii_strcasecmp (override, "sym") != 0 &&
+          g_ascii_strcasecmp (override, "copy") != 0 &&
+          g_ascii_strcasecmp (override, "vfs") != 0)
+        g_printerr ("warning: unknown deploy mode '%s', using hardlink\n",
+                    override);
+
+      return cn_deploy_mode_from_string (override);
+    }
+
+  CnSettings *settings = cn_settings_load ();
+  CnDeployMode mode = settings != NULL ? settings->deploy_mode
+                                       : CN_DEPLOY_HARDLINK;
+  cn_settings_free (settings);
+  return mode;
+}
+
 static int
 deploy_command (int argc, char **argv)
 {
@@ -479,16 +506,31 @@ deploy_command (int argc, char **argv)
                                              game->game_path);
   GPtrArray *mods = cn_mods_scan (mods_dir, personal_prefixes ());
 
+  GPtrArray *custom_enabled = cn_install_enabled_custom_keys (
+    pack, mods, selection->enabled_mods, selection->disabled_mods);
+
+  for (guint i = 0; i < custom_enabled->len; i++)
+    g_ptr_array_add (enabled, g_strdup (
+                               g_ptr_array_index (custom_enabled, i)));
+  g_ptr_array_unref (custom_enabled);
+
   GPtrArray *missing_folders = NULL;
   GPtrArray *conflicts = NULL;
   GError *error = NULL;
-  CnDeployment *plan = cn_install_plan (pack, enabled, mods,
-                                        &missing_folders, &conflicts, &error);
+  CnDeployment *plan = cn_install_plan_ex (
+    pack, enabled, mods, selection->load_order, &missing_folders, &conflicts,
+    &error);
+
+  if (plan != NULL)
+    cn_deployment_set_mode (plan, cli_deploy_mode (argc, argv));
 
   g_print ("Pack       : %s (%s)\n", pack_path, pack->pack_version);
   g_print ("Playstyle  : %s\n", selection->playstyle_id);
   g_print ("Enabled    : %u mods\n", enabled->len);
   g_print ("Mods dir   : %s\n", mods_dir != NULL ? mods_dir : "(none)");
+  g_print ("Mode       : %s\n",
+           cn_deploy_mode_to_string (plan != NULL ? cn_deployment_get_mode (plan)
+                                                 : CN_DEPLOY_HARDLINK));
 
   for (guint i = 0; reenabled != NULL && i < reenabled->len; i++)
     g_print ("  re-enabled required dependency: %s\n",
@@ -514,6 +556,16 @@ deploy_command (int argc, char **argv)
                   error != NULL ? error->message : "cannot build deployment");
       g_clear_error (&error);
     }
+  else if (!has_flag (argc, argv, "--dry-run") &&
+           missing_folders != NULL && missing_folders->len > 0)
+    {
+      g_printerr ("error: deployment blocked; %u enabled mod(s) are missing "
+                  "from disk:\n", missing_folders->len);
+
+      for (guint i = 0; i < missing_folders->len; i++)
+        g_printerr ("  %s\n", (const gchar *) g_ptr_array_index (missing_folders,
+                                                                 i));
+    }
   else if (has_flag (argc, argv, "--dry-run"))
     {
       g_print ("Plan       : %u files (dry run)\n", plan->files->len);
@@ -529,12 +581,15 @@ deploy_command (int argc, char **argv)
   else
     {
       gchar *journal_path = cn_deploy_journal_path (game->game_path);
+      gboolean existing = journal_path != NULL &&
+                          g_file_test (journal_path, G_FILE_TEST_IS_REGULAR);
 
       g_print ("Plan       : %u files\n", plan->files->len);
       g_print ("Journal    : %s\n", journal_path);
       g_free (journal_path);
 
-      if (cn_deployment_apply (plan, game->game_path, &error))
+      if (cn_deployment_apply_replace (plan, game->game_path, existing,
+                                       &error))
         {
           g_print ("Deployed   : ok\n");
           status = 0;
@@ -603,6 +658,22 @@ switch_command (int argc, char **argv)
       return 1;
     }
 
+  {
+    const gchar *explicit_previous = option_value (argc, argv, "--selection");
+    gchar *previous_path = explicit_previous != NULL
+                             ? g_strdup (explicit_previous)
+                             : cn_selection_default_path ();
+    CnSelection *previous = cn_selection_load (previous_path);
+
+    if (previous != NULL)
+      {
+        cn_selection_preserve_custom_mods (selection, previous);
+        cn_selection_free (previous);
+      }
+
+    g_free (previous_path);
+  }
+
   GPtrArray *enabled = cn_deps_resolve_full (pack, selection->groups,
                                              selection->enabled_mods,
                                              selection->disabled_mods,
@@ -613,11 +684,25 @@ switch_command (int argc, char **argv)
                       : cn_mods_default_dir (game->library_path,
                                              game->game_path);
   GPtrArray *mods = cn_mods_scan (mods_dir, personal_prefixes ());
+
+  GPtrArray *custom_enabled = cn_install_enabled_custom_keys (
+    pack, mods, selection->enabled_mods, selection->disabled_mods);
+
+  for (guint i = 0; i < custom_enabled->len; i++)
+    g_ptr_array_add (enabled, g_strdup (
+                               g_ptr_array_index (custom_enabled, i)));
+  g_ptr_array_unref (custom_enabled);
+
   GPtrArray *missing_folders = NULL;
   GPtrArray *conflicts = NULL;
   GError *error = NULL;
-  CnDeployment *plan = cn_install_plan (pack, enabled, mods,
-                                        &missing_folders, &conflicts, &error);
+  CnDeployment *plan = cn_install_plan_ex (
+    pack, enabled, mods, selection->load_order, &missing_folders, &conflicts,
+    &error);
+
+  if (plan != NULL)
+    cn_deployment_set_mode (plan, cli_deploy_mode (argc, argv));
+
   int status = 1;
 
   if (plan == NULL)
@@ -649,17 +734,8 @@ switch_command (int argc, char **argv)
                           g_file_test (journal, G_FILE_TEST_IS_REGULAR);
       g_free (journal);
 
-      gboolean ok = deployed
-                      ? cn_deployment_undeploy (game->game_path, &error)
-                      : TRUE;
-
-      if (!ok)
-        {
-          g_printerr ("error: cannot remove the current deployment: %s\n",
-                      error != NULL ? error->message : "undeploy failed");
-          g_clear_error (&error);
-        }
-      else if (!cn_deployment_apply (plan, game->game_path, &error))
+      if (!cn_deployment_apply_replace (plan, game->game_path, deployed,
+                                        &error))
         {
           g_printerr ("error: %s\n",
                       error != NULL ? error->message : "deployment failed");
@@ -1136,6 +1212,129 @@ connect_command (int argc, char **argv)
   return 0;
 }
 
+static gboolean
+wizard_apply_cli_options (CnWizard *wizard,
+                          int argc,
+                          char **argv,
+                          GError **error)
+{
+  for (int i = 1; i + 1 < argc; i++)
+    {
+      const gchar *option = argv[i];
+
+      if (g_strcmp0 (option, "--select") != 0 &&
+          g_strcmp0 (option, "--deselect") != 0)
+        continue;
+
+      gboolean selected = g_strcmp0 (option, "--select") == 0;
+      gchar **ids = g_strsplit (argv[i + 1], ",", -1);
+
+      for (guint k = 0; ids[k] != NULL; k++)
+        {
+          gchar *id = g_strstrip (ids[k]);
+
+          if (*id == '\0')
+            continue;
+
+          gboolean found = FALSE;
+
+          for (guint gi = 0; gi < wizard->groups->len && !found; gi++)
+            {
+              CnWizardGroup *group = g_ptr_array_index (wizard->groups, gi);
+
+              for (guint oi = 0; oi < group->options->len; oi++)
+                {
+                  CnWizardOption *candidate = g_ptr_array_index (
+                    group->options, oi);
+
+                  if (g_strcmp0 (candidate->id, id) == 0)
+                    {
+                      found = cn_wizard_set_option (wizard, gi, id,
+                                                    selected);
+                      break;
+                    }
+                }
+            }
+
+          if (!found)
+            {
+              g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                           "Unknown or unavailable archive option '%s' "
+                           "(run --inspect-archive first)", id);
+              g_strfreev (ids);
+              return FALSE;
+            }
+        }
+
+      g_strfreev (ids);
+    }
+
+  return TRUE;
+}
+
+static void
+print_wizard (CnWizard *wizard)
+{
+  g_print ("Archive : %s\n", wizard->archive);
+  g_print ("Kind    : %s\n", cn_wizard_kind_name (wizard->kind));
+
+  if (wizard->groups->len == 0)
+    {
+      g_print ("Options : none (default install)\n");
+      return;
+    }
+
+  for (guint gi = 0; gi < wizard->groups->len; gi++)
+    {
+      CnWizardGroup *group = g_ptr_array_index (wizard->groups, gi);
+      g_print ("Group %u : %s (%s)\n", gi, group->name,
+               group->multi ? "multi-select" : "single-select");
+
+      if (group->description != NULL && *group->description != '\0')
+        g_print ("  %s\n", group->description);
+
+      for (guint oi = 0; oi < group->options->len; oi++)
+        {
+          CnWizardOption *option = g_ptr_array_index (group->options, oi);
+          g_print ("  [%c] %s — %s%s\n",
+                   option->selected ? 'x' : ' ',
+                   option->id,
+                   option->label != NULL ? option->label : option->id,
+                   option->disabled ? " (unavailable)" : "");
+
+          if (option->description != NULL && *option->description != '\0')
+            g_print ("      %s\n", option->description);
+        }
+    }
+}
+
+static int
+inspect_archive_command (int argc, char **argv)
+{
+  const gchar *archive = option_value (argc, argv, "--inspect-archive");
+
+  if (archive == NULL || *archive == '\0')
+    {
+      g_printerr ("usage: ncpd --inspect-archive <file>\n");
+      return 2;
+    }
+
+  GError *error = NULL;
+  CnWizard *wizard = cn_wizard_new (archive, &error);
+
+  if (wizard == NULL)
+    {
+      g_printerr ("error: %s\n",
+                  error != NULL ? error->message : "cannot inspect archive");
+      g_clear_error (&error);
+      return 1;
+    }
+
+  print_wizard (wizard);
+  cn_wizard_free (wizard);
+  return 0;
+}
+
 static int
 install_archive_command (int argc, char **argv)
 {
@@ -1145,7 +1344,8 @@ install_archive_command (int argc, char **argv)
     {
       g_printerr ("usage: ncpd --install-archive <file> "
                   "[--name <folder>] [--mod-id N] [--file-id N] "
-                  "[--version V] [--author A] [--mods-dir DIR]\n");
+                  "[--version V] [--author A] [--mods-dir DIR] "
+                  "[--select ID] [--deselect ID] [--replace]\n");
       return 2;
     }
 
@@ -1182,18 +1382,39 @@ install_archive_command (int argc, char **argv)
   };
 
   GError *error = NULL;
-  gchar *installed = NULL;
-  gboolean ok = cn_archive_install (archive, mods_dir, &identity, &installed,
-                                    &error);
+  CnWizard *wizard = cn_wizard_new (archive, &error);
+  gboolean ok = FALSE;
+  GPtrArray *paths = NULL;
+
+  if (wizard != NULL &&
+      !wizard_apply_cli_options (wizard, argc, argv, &error))
+    {
+      cn_wizard_free (wizard);
+      wizard = NULL;
+    }
+
+  if (wizard != NULL)
+    {
+      ok = cn_wizard_install (wizard, mods_dir, &identity,
+                              has_flag (argc, argv, "--replace"),
+                              &paths, &error);
+      cn_wizard_free (wizard);
+    }
 
   if (!ok)
     g_printerr ("error: %s\n",
                 error != NULL ? error->message : "install failed");
   else
-    g_print ("Installed %s -> %s\n", archive, installed);
+    {
+      for (guint i = 0; paths != NULL && i < paths->len; i++)
+        g_print ("Installed %s -> %s\n", archive,
+                 (const gchar *) g_ptr_array_index (paths, i));
+    }
+
+  if (paths != NULL)
+    g_ptr_array_unref (paths);
 
   g_clear_error (&error);
-  g_free (installed);
   g_free (derived_name);
   g_free (mods_dir);
   cn_steam_game_free (game);
@@ -1256,6 +1477,7 @@ print_usage (const gchar *program)
   g_print ("  --resolve <playstyle>   Show the enabled mod closure\n");
   g_print ("  --deploy                Deploy the selected pack mods\n");
   g_print ("  --switch <playstyle>    Clean-state switch to another playstyle\n");
+  g_print ("  --deploy-mode <mode>    hardlink (default), symlink, copy or vfs\n");
   g_print ("  --verify                Verify every deployed file\n");
   g_print ("  --undeploy              Remove all journalled files\n");
   g_print ("  --check-updates         Compare installed and public game builds\n");
@@ -1273,8 +1495,11 @@ print_usage (const gchar *program)
   g_print ("  --download <url> --dest <file>\n");
   g_print ("                          Download with resume support\n\n");
   g_print ("Archives:\n");
+  g_print ("  --inspect-archive <file> Inspect FOMOD/BAIN/bundle options\n");
   g_print ("  --install-archive <file> [--name N] [--mod-id I] "
            "[--file-id I]\n");
+  g_print ("                          [--select ID] [--deselect ID] "
+           "[--replace]\n");
   g_print ("                          Extract and install an archive safely\n\n");
   g_print ("Options:\n");
   g_print ("  --no-hash               Skip SHA-256 hashing when writing "
@@ -1299,6 +1524,9 @@ print_usage (const gchar *program)
 int
 main (int argc, char **argv)
 {
+  if (argc > 1 && g_strcmp0 (argv[1], "--vfs-daemon") == 0)
+    return cn_vfs_daemon_main (argc, argv);
+
   gchar *log_file = NULL;
   gboolean verbose = FALSE;
   gboolean show_version = FALSE;
@@ -1365,6 +1593,9 @@ main (int argc, char **argv)
 
   if (argc > 1 && g_strcmp0 (argv[1], "--download") == 0)
     return download_command (argc, argv);
+
+  if (argc > 1 && g_strcmp0 (argv[1], "--inspect-archive") == 0)
+    return inspect_archive_command (argc, argv);
 
   if (argc > 1 && g_strcmp0 (argv[1], "--install-archive") == 0)
     return install_archive_command (argc, argv);

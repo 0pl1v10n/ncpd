@@ -204,6 +204,43 @@ cn_steam_game_free (CnSteamGame *game)
 }
 
 gboolean
+cn_steam_launch_game_args (GPtrArray *args, GError **error)
+{
+  if (args == NULL || args->len == 0)
+    return cn_steam_launch_game (error);
+
+  gchar *steam = g_find_program_in_path ("steam");
+
+  if (steam == NULL)
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                           "Extra launch arguments require the steam binary "
+                           "on PATH; set them in Steam's launch options "
+                           "instead");
+      return FALSE;
+    }
+
+  GPtrArray *argv = g_ptr_array_new_with_free_func (g_free);
+  g_ptr_array_add (argv, g_strdup (steam));
+  g_ptr_array_add (argv, g_strdup ("-applaunch"));
+  g_ptr_array_add (argv, g_strdup (CYBERPUNK_APP_ID));
+  g_ptr_array_add (argv, g_strdup ("--"));
+
+  for (guint i = 0; i < args->len; i++)
+    g_ptr_array_add (argv, g_strdup (g_ptr_array_index (args, i)));
+
+  g_ptr_array_add (argv, NULL);
+  gboolean ok = g_spawn_async (NULL, (gchar **) argv->pdata, NULL,
+                               G_SPAWN_SEARCH_PATH |
+                               G_SPAWN_STDOUT_TO_DEV_NULL |
+                               G_SPAWN_STDERR_TO_DEV_NULL,
+                               NULL, NULL, NULL, error);
+  g_ptr_array_unref (argv);
+  g_free (steam);
+  return ok;
+}
+
+gboolean
 cn_steam_launch_game (GError **error)
 {
   gchar *steam = g_find_program_in_path ("steam");

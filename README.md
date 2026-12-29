@@ -28,9 +28,13 @@ This is an early but working prototype. It currently:
   panels, condensed/monospace readouts, eased transitions, and slide/fade stack
   navigation
 - Launches Cyberpunk 2077 through Steam/Proton from a prominent Play button and
-  reports when the game process is running
+  reports when the game process is running; Settings can add launch arguments,
+  Proton environment variables, DLL overrides, and REDmod `--modded` launching
 - Records a dependency-safe user selection (`selection.json`) with optional
-  group and per-mod toggles, and offers “disable dependents too”
+  group and per-mod toggles, and offers “disable dependents too”. Custom
+  library mods outside the curated pack can also be enabled/disabled
+  (opt-in) in the Registry and Load Order views and are deployed only while
+  enabled; those choices survive playstyle, profile and pack switches
 - Builds a deployment plan from the enabled mods and the scanned folders
 - Deploys with a journaled hardlink staging area, verifies hashes, and
   undeploys only files it created
@@ -53,7 +57,11 @@ This is an early but working prototype. It currently:
   downloads files with HTTP Range resume
 - Adds a header Settings button and Settings page for Nexus account settings,
   mod library / downloads / Amethyst paths, store page size and hide-18+
-  default, and automatic update checks
+  default, deployment mode, launch tuning, and automatic update checks.
+  Page-size/toggles/deployment mode apply immediately; text fields show an
+  explicit unsaved-changes state until Save is pressed. A saved API key opens
+  the Store automatically, and Sign out removes both OAuth and API-key
+  credentials
 - Checks the installed build against Steam's public build, pinned mod versions
   on Nexus, the curated pack source, and GitHub releases for NCPD
   itself, with an automatic app-update check at startup and a reminder when a
@@ -70,7 +78,9 @@ This is an early but working prototype. It currently:
 - Includes a Precinct Logs page showing the rotating diagnostic log, plus a
   dashboard, Mods page with per-mod on-disk status and a Nexus right-click
   menu, a searchable Files page with drag-and-drop archive import, playstyle
-  switching, provider cards with connect links, and update panels
+  switching, provider cards with connect links, and update panels. The Files
+  page also has a read-only Amethyst section listing mods managed by Amethyst
+  Mod Manager in place — NCPD does not copy, deploy, disable or uninstall them
 - Writes a rotating diagnostic log with every UI action, network/store
   request, deployment step, and fatal-signal backtrace
 
@@ -218,7 +228,7 @@ Settings stores a GitHub `owner/name` repository (default from the Meson
   `https://github.com/<repo>/releases/latest/download/pack.json`
 - check pinned Nexus mod versions
 
-Tagging a release (`git tag v0.2.1 && git push --tags`) runs
+Tagging a release (`git tag v0.3.0 && git push --tags`) runs
 `.github/workflows/release.yml`, which builds and tests the app, then publishes
 a `.deb`, an `.rpm`, an Arch package plus `PKGBUILD`/`SRCINFO`, a Nix flake
 source archive, a generic install-tree tarball, a source archive, and
@@ -281,10 +291,11 @@ Environment variables:
 | `NCPD_ICON_FILE` | Explicit PNG app logo path (development) |
 | `STEAM_ROOT` | Override Steam root detection |
 
-Every `NCPD_*` variable also accepts its legacy `CYBER_NEXUS_*` name, so
-existing scripts and desktop entries keep working after the rename. Settings,
-selection, pack, and mod-library paths from the old Cyber Nexus install are
-imported automatically when the new locations are empty.
+Every `NCPD_*` variable also accepts the corresponding pre-rename name, so
+existing scripts and desktop entries keep working. Settings, selection, pack,
+and mod-library paths from a pre-rename install are imported automatically
+when the new locations are empty. The frozen legacy identifiers are isolated
+in `src/cn-legacy.h` and are not used for new data.
 
 Settings (`~/.config/ncpd/settings.ini`, editable in the app's Settings
 page) hold the Nexus OAuth client id and optional API key, the pack source URL,

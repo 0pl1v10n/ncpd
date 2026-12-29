@@ -853,6 +853,33 @@ cn_updates_find_asset (CnAppRelease *release, const gchar *name)
   return NULL;
 }
 
+gboolean
+cn_updates_safe_asset_name (const gchar *name)
+{
+  if (name == NULL || *name == '\0')
+    return FALSE;
+
+  if (g_strcmp0 (name, ".") == 0 || g_strcmp0 (name, "..") == 0)
+    return FALSE;
+
+  if (name[0] == '.' || g_path_is_absolute (name))
+    return FALSE;
+
+  for (const gchar *p = name; *p != '\0'; p++)
+    {
+      unsigned char c = (unsigned char) *p;
+
+      if (c == '/' || c == '\\' || c == ':' || c < 0x20 || c == 0x7f)
+        return FALSE;
+    }
+
+  gchar *base = g_path_get_basename (name);
+  gboolean safe = g_strcmp0 (base, name) == 0;
+  g_free (base);
+
+  return safe;
+}
+
 static gchar *
 normalise_release_arch (const gchar *arch)
 {

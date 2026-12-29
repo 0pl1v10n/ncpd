@@ -98,6 +98,10 @@ const gchar *cn_updates_asset_kind_name (CnUpdateAssetKind kind);
 CnGithubAsset *cn_updates_find_asset (CnAppRelease *release,
                                       const gchar *name);
 
+/* TRUE when @name is a single safe filename component suitable for saving
+ * below the updates directory (no path separators, hidden files or ".."). */
+gboolean cn_updates_safe_asset_name (const gchar *name);
+
 /* Pick the matching release asset for a system. Prefers the native package
  * for the distribution, falling back to the generic Linux tarball. Returns a
  * borrowed asset pointer and sets @kind_out; NULL and @error when no suitable

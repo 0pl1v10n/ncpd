@@ -1,5 +1,6 @@
 #include "cn-pack.h"
 
+#include "cn-legacy.h"
 #include "cn-util.h"
 #include "config.h"
 
@@ -412,9 +413,8 @@ cn_pack_default_path (void)
   if (g_file_test (user, G_FILE_TEST_IS_REGULAR))
     return user;
 
-  /* Preserve a pack installed by the pre-rename Cyber Nexus build. */
-  gchar *legacy = g_build_filename (g_get_user_data_dir (), "cyber-nexus",
-                                    "pack.json", NULL);
+  /* Preserve a pack installed by the pre-rename build. */
+  gchar *legacy = cn_legacy_data_path ("pack.json");
 
   if (g_file_test (legacy, G_FILE_TEST_IS_REGULAR))
     {

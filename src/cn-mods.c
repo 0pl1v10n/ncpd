@@ -1,5 +1,6 @@
 #include "cn-mods.h"
 
+#include "cn-legacy.h"
 #include "cn-util.h"
 
 #include <glib/gstdio.h>
@@ -195,6 +196,53 @@ cn_mods_free (GPtrArray *mods)
     g_ptr_array_free (mods, TRUE);
 }
 
+gchar *
+cn_mod_custom_key (const CnMod *mod)
+{
+  if (mod == NULL || mod->folder_name == NULL || *mod->folder_name == '\0')
+    return NULL;
+
+  return g_strdup_printf ("custom:%s:%s",
+                          mod->source != NULL && *mod->source != '\0'
+                            ? mod->source
+                            : "NCPD",
+                          mod->folder_name);
+}
+
+gboolean
+cn_mod_is_custom_key (const gchar *key)
+{
+  return key != NULL && g_str_has_prefix (key, "custom:");
+}
+
+gboolean
+cn_mod_is_custom_candidate (const CnMod *mod)
+{
+  return mod != NULL && mod->path != NULL && *mod->path != '\0' &&
+         g_strcmp0 (mod->source, "NCPD") == 0 &&
+         g_file_test (mod->path, G_FILE_TEST_IS_DIR);
+}
+
+CnMod *
+cn_mods_find_by_custom_key (GPtrArray *mods, const gchar *key)
+{
+  if (mods == NULL || !cn_mod_is_custom_key (key))
+    return NULL;
+
+  for (guint i = 0; i < mods->len; i++)
+    {
+      CnMod *candidate = g_ptr_array_index (mods, i);
+      gchar *candidate_key = cn_mod_custom_key (candidate);
+      gboolean matched = g_strcmp0 (candidate_key, key) == 0;
+      g_free (candidate_key);
+
+      if (matched)
+        return candidate;
+    }
+
+  return NULL;
+}
+
 static gboolean
 file_matches_extension (const gchar *name, const gchar *const *extensions)
 {
@@ -316,13 +364,20 @@ cn_mods_default_dir (const gchar *steam_library, const gchar *game_path)
   if (env != NULL && *env != '\0')
     return g_strdup (env);
 
+  /* Never create or pick a mod library when Cyberpunk 2077 is absent. This
+   * gate must run before the Steam-library branch so a stale Steam root on a
+   * no-game machine cannot materialise ncpd-mods. */
+  if (game_path == NULL || *game_path == '\0' ||
+      !g_file_test (game_path, G_FILE_TEST_IS_DIR))
+    return NULL;
+
   /* Prefer a NCPD library inside the detected Steam library. Keep using a
-   * pre-rename cyber-nexus-mods folder when it already exists so owned mods
-   * are not orphaned. */
-  if (steam_library != NULL && *steam_library != '\0')
+   * pre-rename library folder when it already exists so owned mods are not
+   * orphaned. */
+  if (steam_library != NULL && *steam_library != '\0' &&
+      g_file_test (steam_library, G_FILE_TEST_IS_DIR))
     {
-      gchar *legacy = g_build_filename (steam_library, "cyber-nexus-mods",
-                                        NULL);
+      gchar *legacy = cn_legacy_mods_path (steam_library);
       gchar *library = g_build_filename (steam_library, "ncpd-mods", NULL);
 
       if (!g_file_test (library, G_FILE_TEST_IS_DIR) &&
@@ -337,38 +392,21 @@ cn_mods_default_dir (const gchar *steam_library, const gchar *game_path)
       return library;
     }
 
-  if (game_path != NULL && *game_path != '\0')
-    {
-      gchar *legacy = g_build_filename (game_path, "cyber-nexus-mods", NULL);
-      gchar *library = g_build_filename (game_path, "ncpd-mods", NULL);
+  {
+    gchar *legacy = cn_legacy_mods_path (game_path);
+    gchar *library = g_build_filename (game_path, "ncpd-mods", NULL);
 
-      if (!g_file_test (library, G_FILE_TEST_IS_DIR) &&
-          g_file_test (legacy, G_FILE_TEST_IS_DIR))
-        {
-          g_free (library);
-          return legacy;
-        }
+    if (!g_file_test (library, G_FILE_TEST_IS_DIR) &&
+        g_file_test (legacy, G_FILE_TEST_IS_DIR))
+      {
+        g_free (library);
+        return legacy;
+      }
 
-      g_free (legacy);
-      g_mkdir_with_parents (library, 0755);
-      return library;
-    }
-
-  gchar *library = g_build_filename (g_get_user_data_dir (), "ncpd",
-                                     "mods", NULL);
-  gchar *legacy = g_build_filename (g_get_user_data_dir (), "cyber-nexus",
-                                    "mods", NULL);
-
-  if (!g_file_test (library, G_FILE_TEST_IS_DIR) &&
-      g_file_test (legacy, G_FILE_TEST_IS_DIR))
-    {
-      g_free (library);
-      return legacy;
-    }
-
-  g_free (legacy);
-  g_mkdir_with_parents (library, 0755);
-  return library;
+    g_free (legacy);
+    g_mkdir_with_parents (library, 0755);
+    return library;
+  }
 }
 
 static void
@@ -514,15 +552,67 @@ add_amethyst_override (GPtrArray *mods, GHashTable *seen_paths,
   g_free (expanded);
 }
 
+static void
+add_amethyst_auto (GPtrArray *mods, GHashTable *seen_paths,
+                   const gchar *personal_prefixes)
+{
+  const gchar *home = g_get_home_dir ();
+
+  /* Amethyst's default Cyberpunk staging folder (see
+   * Utils/config_paths.py: get_default_game_staging_root). */
+  gchar *staging_mods = g_build_filename (home, "Games", "Amethyst",
+                                          "Cyberpunk 2077", "mods", NULL);
+  add_mods_from_dir (mods, seen_paths, staging_mods, personal_prefixes,
+                     "Amethyst", TRUE);
+  g_free (staging_mods);
+
+  /* Legacy/fresh Profiles root under ~/Games/Amethyst/Profiles. */
+  gchar *profiles = g_build_filename (home, "Games", "Amethyst",
+                                      "Profiles", "Cyberpunk 2077",
+                                      "mods", NULL);
+  add_mods_from_dir (mods, seen_paths, profiles, personal_prefixes,
+                     "Amethyst", TRUE);
+  g_free (profiles);
+
+  /* Amethyst config directory: paths.json + legacy Profiles folder. */
+  gchar *config = g_build_filename (g_get_user_config_dir (),
+                                    "AmethystModManager", NULL);
+  add_amethyst_config (mods, seen_paths, config, personal_prefixes);
+  g_free (config);
+
+  /* $MOD_MANAGER_PROFILES_DIR override used by Amethyst AppImage/nix. */
+  const gchar *env_profiles = g_getenv ("MOD_MANAGER_PROFILES_DIR");
+
+  if (env_profiles != NULL && *env_profiles != '\0')
+    {
+      gchar *expanded = expand_tilde (env_profiles);
+      gchar *env_mods = g_build_filename (expanded, "Cyberpunk 2077",
+                                          "mods", NULL);
+      add_mods_from_dir (mods, seen_paths, env_mods, personal_prefixes,
+                         "Amethyst", TRUE);
+      g_free (env_mods);
+      g_free (expanded);
+    }
+}
+
 GPtrArray *
-cn_mods_scan_sources (const gchar *mods_dir,
-                      const gchar *steam_library,
-                      const gchar *game_path,
-                      const gchar *amethyst_dir,
-                      const gchar *personal_prefixes)
+cn_mods_scan_sources_ex (const gchar *mods_dir,
+                         const gchar *steam_library,
+                         const gchar *game_path,
+                         const gchar *amethyst_dir,
+                         const gchar *personal_prefixes,
+                         gboolean include_amethyst)
 {
   (void) steam_library;
   GPtrArray *mods = g_ptr_array_new_with_free_func ((GDestroyNotify) cn_mod_free);
+
+  /* Scanning is game-gated. Without a real Cyberpunk 2077 install directory
+   * even an explicit NCPD_MODS_DIR or Amethyst staging path must stay quiet:
+   * the no-game VM must not surface pack mods, loose files, or create dirs. */
+  if (game_path == NULL || *game_path == '\0' ||
+      !g_file_test (game_path, G_FILE_TEST_IS_DIR))
+    return mods;
+
   GHashTable *seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 
   add_mods_from_dir (mods, seen, mods_dir, personal_prefixes, "NCPD", FALSE);
@@ -595,51 +685,53 @@ cn_mods_scan_sources (const gchar *mods_dir,
       g_free (audioware);
     }
 
-  if (amethyst_dir != NULL && *amethyst_dir != '\0')
-    add_amethyst_override (mods, seen, amethyst_dir, personal_prefixes);
-  else
+  if (include_amethyst)
     {
-      const gchar *home = g_get_home_dir ();
-
-      /* Amethyst's default Cyberpunk staging folder (see
-       * Utils/config_paths.py: get_default_game_staging_root). */
-      gchar *staging_mods = g_build_filename (home, "Games", "Amethyst",
-                                              "Cyberpunk 2077", "mods", NULL);
-      add_mods_from_dir (mods, seen, staging_mods, personal_prefixes,
-                         "Amethyst", TRUE);
-      g_free (staging_mods);
-
-      /* Legacy/fresh Profiles root under ~/Games/Amethyst/Profiles. */
-      gchar *profiles = g_build_filename (home, "Games", "Amethyst",
-                                          "Profiles", "Cyberpunk 2077",
-                                          "mods", NULL);
-      add_mods_from_dir (mods, seen, profiles, personal_prefixes,
-                         "Amethyst", TRUE);
-      g_free (profiles);
-
-      /* Amethyst config directory: paths.json + legacy Profiles folder. */
-      gchar *config = g_build_filename (g_get_user_config_dir (),
-                                        "AmethystModManager", NULL);
-      add_amethyst_config (mods, seen, config, personal_prefixes);
-      g_free (config);
-
-      /* $MOD_MANAGER_PROFILES_DIR override used by Amethyst AppImage/nix. */
-      const gchar *env_profiles = g_getenv ("MOD_MANAGER_PROFILES_DIR");
-
-      if (env_profiles != NULL && *env_profiles != '\0')
-        {
-          gchar *expanded = expand_tilde (env_profiles);
-          gchar *env_mods = g_build_filename (expanded, "Cyberpunk 2077",
-                                              "mods", NULL);
-          add_mods_from_dir (mods, seen, env_mods, personal_prefixes,
-                             "Amethyst", TRUE);
-          g_free (env_mods);
-          g_free (expanded);
-        }
+      if (amethyst_dir != NULL && *amethyst_dir != '\0')
+        add_amethyst_override (mods, seen, amethyst_dir, personal_prefixes);
+      else
+        add_amethyst_auto (mods, seen, personal_prefixes);
     }
 
   g_hash_table_destroy (seen);
   g_ptr_array_sort (mods, mod_compare);
   g_info ("Total mods discovered across sources: %u", mods->len);
+  return mods;
+}
+
+GPtrArray *
+cn_mods_scan_sources (const gchar *mods_dir,
+                      const gchar *steam_library,
+                      const gchar *game_path,
+                      const gchar *amethyst_dir,
+                      const gchar *personal_prefixes)
+{
+  return cn_mods_scan_sources_ex (mods_dir, steam_library, game_path,
+                                  amethyst_dir, personal_prefixes, TRUE);
+}
+
+GPtrArray *
+cn_mods_scan_amethyst (const gchar *game_path,
+                       const gchar *amethyst_dir,
+                       const gchar *personal_prefixes)
+{
+  GPtrArray *mods = g_ptr_array_new_with_free_func (
+    (GDestroyNotify) cn_mod_free);
+
+  if (game_path == NULL || *game_path == '\0' ||
+      !g_file_test (game_path, G_FILE_TEST_IS_DIR))
+    return mods;
+
+  GHashTable *seen = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                            g_free, NULL);
+
+  if (amethyst_dir != NULL && *amethyst_dir != '\0')
+    add_amethyst_override (mods, seen, amethyst_dir, personal_prefixes);
+  else
+    add_amethyst_auto (mods, seen, personal_prefixes);
+
+  g_hash_table_destroy (seen);
+  g_ptr_array_sort (mods, mod_compare);
+  g_info ("Amethyst mods discovered (read-only): %u", mods->len);
   return mods;
 }

@@ -10,7 +10,7 @@
 
       ncpd = pkgs.stdenv.mkDerivation {
         pname = "ncpd";
-        version = "0.2.1";
+        version = "0.3.0";
         src = self;
 
         nativeBuildInputs = with pkgs; [

@@ -23,6 +23,19 @@
     </p>
   </description>
   <releases>
+    <release version="0.3.0" date="2026-12-29">
+      <description>
+        <p>Daily-driver hardening: reliable Nexus sign-in, working controls,
+        custom-mod toggles, and a read-only Amethyst section.</p>
+        <ul>
+          <li>A saved fallback Nexus API key now opens the Store automatically at startup and on entering the Store page, without resaving Settings. Sign out clears both the OAuth token and the API key.</li>
+          <li>Settings page-size, toggles and deployment mode apply immediately; text fields show an explicit unsaved-changes state. Launch arguments, Proton environment, DLL overrides and REDmod launching are editable and used by Play.</li>
+          <li>Custom library mods can be enabled/disabled and deployed alongside curated pack mods. Choices persist across playstyles, profiles and pack updates; pack-matched folders remain pack packages.</li>
+          <li>Amethyst Mod Manager installs are detected and listed in their own read-only Quarantine section, referenced in place with no copying, deployment or uninstall by NCPD.</li>
+          <li>Removed dead controls and misleading no-op affordances, centralized frozen pre-rename identifiers for migration, and removed the experimental VFS choice from the GUI.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-17">
       <description>
         <p>Self-update, registry polish, and packaging fixes.</p>

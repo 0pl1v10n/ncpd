@@ -2,7 +2,7 @@
 # Build a Debian binary package (.deb) without debhelper.
 #
 # Usage:
-#   VERSION=0.2.1 packaging/debian/build-deb.sh
+#   VERSION=0.3.0 packaging/debian/build-deb.sh
 #
 # The default version comes from meson.build. The build is staged under a
 # temporary root, given Debian metadata, and packed with dpkg-deb.
