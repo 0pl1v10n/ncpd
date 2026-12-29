@@ -51,8 +51,8 @@ api_key_lookup_secret (void)
 
       if (error != NULL)
         {
-          g_warning ("Cannot read the Nexus API key from the system keyring: %s",
-                     error->message);
+          g_info ("Cannot read the Nexus API key from the system keyring: %s",
+                  error->message);
           g_clear_error (&error);
         }
 
@@ -88,8 +88,8 @@ api_key_store_secret (const gchar *value)
 
   if (!stored && error != NULL)
     {
-      g_warning ("Cannot store the Nexus API key in the system keyring: %s",
-                 error->message);
+      g_info ("Cannot store the Nexus API key in the system keyring: %s",
+              error->message);
       g_clear_error (&error);
     }
 
